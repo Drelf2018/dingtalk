@@ -5,9 +5,11 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/Drelf2018/req"
@@ -23,7 +25,7 @@ type At struct {
 
 // Send 自定义机器人发送群消息
 type Send struct {
-	// 要发送的消息
+	// 要发送的消息，不可为空
 	Msg Msg
 
 	// 自定义机器人调用接口的凭证
@@ -52,15 +54,19 @@ func (*Send) RawURL() string {
 
 var _ req.API = (*Send)(nil)
 
+// ErrEmptyMsg 发送请求时未提供消息
+var ErrEmptyMsg = errors.New("dingtalk: empty message")
+
 func (s *Send) Body(ctx context.Context, api method.API, reader method.CookieReader, body []method.Field) (io.Reader, http.Header, error) {
+	if s.Msg == nil {
+		return nil, nil, ErrEmptyMsg
+	}
 	m, err := method.MakeMap(ctx, api, reader, body)
 	if err != nil {
 		return nil, nil, err
 	}
-	if s.Msg != nil {
-		m["msgtype"] = s.Msg.Type()
-		m[string(s.Msg.Type())] = s.Msg
-	}
+	m["msgtype"] = s.Msg.Type()
+	m[string(s.Msg.Type())] = s.Msg
 	r, err := method.NewJSONReader(m)
 	if err != nil {
 		return nil, nil, err
@@ -78,7 +84,7 @@ func GenerateSign(secret string) (int64, string, error) {
 	timestamp := time.Now().UnixNano() / int64(time.Millisecond)
 	_, err := fmt.Fprintf(hmacSHA256, "%d\n%s", timestamp, secret)
 	if err != nil {
-		return 0, "", fmt.Errorf("dingtalk: failed to generate signature: %w", err)
+		return 0, "", fmt.Errorf("dingtalk: generate signature: %w", err)
 	}
 	return timestamp, base64.StdEncoding.EncodeToString(hmacSHA256.Sum(nil)), nil
 }
@@ -120,6 +126,8 @@ func AtAll(s *Send) error {
 	return nil
 }
 
+var _ SendHandler = AtAll
+
 // AtMobile @指定群成员手机号
 func AtMobile(mobiles ...string) SendHandler {
 	return func(s *Send) error {
@@ -136,24 +144,21 @@ func AtUserID(ids ...string) SendHandler {
 	}
 }
 
-// 内置了六个常用的处理器，可自行在代码中查看使用方法
-var _ = []SendHandler{UpdateMsg[Msg](nil), Secret(""), UUID(""), AtAll, AtMobile(""), AtUserID("")}
+// SendError 发送消息错误
+type SendError struct {
+	MsgType MsgType `json:"msgtype"`
+	ErrMsg  string  `json:"errmsg"`
+	ErrCode int     `json:"errcode"`
+}
+
+func (e *SendError) Error() string {
+	return fmt.Sprintf("dingtalk: send %s: %s (%d)", e.MsgType, e.ErrMsg, e.ErrCode)
+}
 
 // SendResponse 发送消息响应体
 type SendResponse struct {
 	ErrMsg  string `json:"errmsg"`
 	ErrCode int    `json:"errcode"`
-}
-
-// SendError 发送消息错误
-type SendError struct {
-	API     *Send
-	ErrMsg  string
-	ErrCode int
-}
-
-func (s SendError) Error() string {
-	return fmt.Sprintf("dingtalk: failed to send %T: %s (%d)", s.API.Msg, s.ErrMsg, s.ErrCode)
 }
 
 // PostSendWithContext 携带上下文发送消息
@@ -165,13 +170,18 @@ func PostSendWithContext(ctx context.Context, token string, msg Msg, handlers ..
 		}
 	}
 	r, err = req.ResultWithContext[SendResponse](ctx, api)
-	if err == nil && r.ErrCode != 0 {
-		err = SendError{API: api, ErrMsg: r.ErrMsg, ErrCode: r.ErrCode}
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = fmt.Errorf("dingtalk: %w", ue.Err)
+		}
+	} else if r.ErrCode != 0 {
+		err = &SendError{MsgType: api.Msg.Type(), ErrMsg: r.ErrMsg, ErrCode: r.ErrCode}
 	}
 	return
 }
 
-// PostSendWithContext 发送消息
+// PostSend 发送消息
 func PostSend(token string, msg Msg, handlers ...SendHandler) (SendResponse, error) {
 	return PostSendWithContext(context.Background(), token, msg, handlers...)
 }
