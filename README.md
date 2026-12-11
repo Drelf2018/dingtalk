@@ -10,7 +10,6 @@
 - [整体跳转 ActionCard](#整体跳转-actioncard-类型)
 - [独立跳转 ActionCard](#独立跳转-actioncard-类型)
 - [FeedCard](#feedcard-类型)
-- [模板](#template-模板类型)
 
 ## 配置
 
@@ -18,7 +17,7 @@
 
 1. 选择添加`自定义`机器人。
 2. 安全设置
-    共有关键词、加签、IP白名单三种设置，需要根据情况进行选择。
+    共有关键词、加签、IP 白名单三种设置，至少需要启用一种，可以组合使用。
     ![Xnip2020-07-05_15-55-24.jpg](https://i.loli.net/2020/07/05/4XqHG2dOwo8StEu.jpg)
 
 ### 获取库
@@ -32,7 +31,7 @@ go get github.com/Drelf2018/dingtalk
 参考机器人结构体中字段的注释，根据需要填入需要的值。
 
 ```go
-// Bot 钉钉机器人
+// Bot 是钉钉自定义机器人。
 type Bot struct {
 	// 名称，可自定义
 	Name string `json:"name" yaml:"name" toml:"name" long:"name"`
@@ -48,9 +47,6 @@ type Bot struct {
 
 	// 全局请求超时时间，值为正时生效
 	Timeout time.Duration `json:"timeout" yaml:"timeout" toml:"timeout" long:"timeout"`
-
-	// 每分钟发送消息限制量，平台规定每分钟最多发送 20 条消息。如果超过限制，会限流至下一分钟零秒时刻，值为零则不限流
-	Limit int `json:"limit" yaml:"limit" toml:"limit" long:"limit"`
 }
 ```
 
@@ -61,12 +57,45 @@ type Bot struct {
 ### SendHandler 请求前处理器
 
 ```go
-// 发送消息接口的前处理器，可以用来生成的加密签名、设置消息幂等、设置@等
+// SendHandler 是发送请求前的处理器，返回错误会中止本次发送。
+// 可以用来改写消息、生成加密签名、设置消息幂等、设置@、限流等。
 type SendHandler func(*Send) error
-
-// 内置了六个常用的处理器，可自行在代码中查看使用方法
-var _ = []SendHandler{UpdateMsg[Msg](nil), Secret(""), UUID(""), AtAll, AtMobile(""), AtUserID("")}
 ```
+
+内置了 `Secret`、`UUID`、`AtAll`、`AtMobile`、`AtUserID`、`UpdateMsg` 等常用处理器，详见源码。
+
+### 直接发送
+
+不想持有 `Bot` 时，可以直接调用 `PostSend` 或带上下文的 `PostSendWithContext`：
+
+```go
+resp, err := dingtalk.PostSend(token, dingtalk.Text{Content: "hello"}, dingtalk.Secret(secret))
+```
+
+业务失败（`errcode` 非 0）时 `err` 是 `*dingtalk.SendError`，此时 `resp` 里的 `errcode`、`errmsg` 仍然有效：
+
+```go
+var se *dingtalk.SendError
+if errors.As(err, &se) {
+	log.Printf("errcode=%d errmsg=%s", se.ErrCode, se.ErrMsg)
+}
+```
+
+消息为空时返回 `ErrEmptyMsg`，超出限流时返回 `ErrRateLimit`；传输层错误会剥掉 `*url.Error` 再返回，避免 `access_token` 随 URL 进入日志。
+
+### Limiter 每分钟限流
+
+平台规定每个机器人每分钟最多发送 20 条消息，超出的发送会被直接拒绝。需要限流时创建一个限流处理器并保存下来，在多次发送间复用：
+
+```go
+limiter := dingtalk.Limiter(20)
+
+err := bot.SendText("hello", limiter)
+```
+
+注意限流器的状态保存在返回的处理器里，每次发送都新建一个（如 `bot.SendText("hi", dingtalk.Limiter(20))`）相当于每次都重置额度，起不到限流作用。
+
+超出上限时返回 `dingtalk.ErrRateLimit`，下一分钟零秒自动恢复；`limit` 非正时不限流。
 
 ### Text 文本类型
 

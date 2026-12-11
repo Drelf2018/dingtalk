@@ -2,13 +2,14 @@ package dingtalk
 
 import (
 	"context"
-	"fmt"
 	"strings"
-	"sync"
 	"time"
 )
 
-// Bot 钉钉机器人
+// Bot 是钉钉自定义机器人。
+//
+// 在创建机器人时需从三种安全设置中选择至少一项：填 Keywords 做关键词校验、填 Secret 做加签或都留空依赖 IP 白名单。
+// 在开启了关键词校验，但是消息里没有关键词时，各发送方法会把第一个关键词追加到文本末尾。
 type Bot struct {
 	// 名称，可自定义
 	Name string `json:"name" yaml:"name" toml:"name" long:"name"`
@@ -24,17 +25,9 @@ type Bot struct {
 
 	// 全局请求超时时间，值为正时生效
 	Timeout time.Duration `json:"timeout" yaml:"timeout" toml:"timeout" long:"timeout"`
-
-	// 每分钟发送消息限制量，平台规定每分钟最多发送 20 条消息。如果超过限制，会限流至下一分钟零秒时刻，值为零则不限流
-	Limit int `json:"limit" yaml:"limit" toml:"limit" long:"limit"`
-
-	// 限流器，发送请求前会读取其中的值，如果通道为空则认为超过发送消息限制量
-	limiter chan struct{}
-
-	once sync.Once
 }
 
-// ContainsAnyKeyword 检测字符串是否包含任意一个关键词，关键词切片为空也返回真
+// ContainsAnyKeyword 用来检测字符串是否包含任意一个关键词，关键词切片为空时也返回 true。
 func (b *Bot) ContainsAnyKeyword(text string) bool {
 	if len(b.Keywords) == 0 {
 		return true
@@ -50,57 +43,8 @@ func (b *Bot) ContainsAnyKeyword(text string) bool {
 	return false
 }
 
-// reset 用于重置通道，每个分钟零秒时刻会清空通道，再根据限制量填入空结构体对象
-func (b *Bot) reset() {
-	for {
-		select {
-		case <-b.limiter:
-		default:
-			for i := 0; i < b.Limit; i++ {
-				b.limiter <- struct{}{}
-			}
-			return
-		}
-	}
-}
-
-// wait 在设置了每分钟发送消息限制量后，返回一个用于判断是否可继续发送的通道
-func (b *Bot) wait() <-chan struct{} {
-	if b.Limit <= 0 {
-		return nil
-	}
-	b.once.Do(func() {
-		b.limiter = make(chan struct{}, 20)
-		// 先充满通道
-		for i := 0; i < b.Limit; i++ {
-			b.limiter <- struct{}{}
-		}
-		// 每分钟触发一次重置
-		go func() {
-			// 先休眠至下一分钟零秒时刻
-			time.Sleep(time.Until(time.Now().Truncate(time.Minute).Add(time.Minute)))
-			// 立即重置一次
-			b.reset()
-			// 开始定时重置
-			ticker := time.NewTicker(time.Minute)
-			defer ticker.Stop()
-			for range ticker.C {
-				b.reset()
-			}
-		}()
-	})
-	return b.limiter
-}
-
-// SendWithContext 携带上下文发送消息
+// SendWithContext 用来携带上下文发送消息。
 func (b *Bot) SendWithContext(ctx context.Context, msg Msg, handlers ...SendHandler) error {
-	if b.Limit > 0 {
-		select {
-		case <-b.wait():
-		default:
-			return fmt.Errorf("dingtalk: sending rate limit exceeded: %d/min", b.Limit)
-		}
-	}
 	if b.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, b.Timeout)
@@ -113,12 +57,12 @@ func (b *Bot) SendWithContext(ctx context.Context, msg Msg, handlers ...SendHand
 	return err
 }
 
-// Send 发送消息
+// Send 用来发送消息。
 func (b *Bot) Send(msg Msg, handlers ...SendHandler) error {
 	return b.SendWithContext(context.Background(), msg, handlers...)
 }
 
-// SendTextWithContext 携带上下文发送文本类型消息
+// SendTextWithContext 用来携带上下文发送文本类型消息。
 func (b *Bot) SendTextWithContext(ctx context.Context, content string, handlers ...SendHandler) error {
 	if !b.ContainsAnyKeyword(content) {
 		content += b.Keywords[0]
@@ -126,12 +70,12 @@ func (b *Bot) SendTextWithContext(ctx context.Context, content string, handlers 
 	return b.SendWithContext(ctx, Text{Content: content}, handlers...)
 }
 
-// SendText 发送文本类型消息
+// SendText 用来发送文本类型消息。
 func (b *Bot) SendText(content string, handlers ...SendHandler) error {
 	return b.SendTextWithContext(context.Background(), content, handlers...)
 }
 
-// SendLinkWithContext 携带上下文发送链接类型消息
+// SendLinkWithContext 用来携带上下文发送链接类型消息。
 func (b *Bot) SendLinkWithContext(ctx context.Context, title, text, msgURL, picURL string, handlers ...SendHandler) error {
 	if !b.ContainsAnyKeyword(title) && !b.ContainsAnyKeyword(text) {
 		text += b.Keywords[0]
@@ -139,12 +83,12 @@ func (b *Bot) SendLinkWithContext(ctx context.Context, title, text, msgURL, picU
 	return b.SendWithContext(ctx, Link{Title: title, Text: text, MessageURL: msgURL, PicURL: picURL}, handlers...)
 }
 
-// SendLink 发送链接类型消息
+// SendLink 用来发送链接类型消息。
 func (b *Bot) SendLink(title, text, msgURL, picURL string, handlers ...SendHandler) error {
 	return b.SendLinkWithContext(context.Background(), title, text, msgURL, picURL, handlers...)
 }
 
-// SendMarkdownWithContext 携带上下文发送 markdown 类型消息
+// SendMarkdownWithContext 用来携带上下文发送 markdown 类型消息。
 func (b *Bot) SendMarkdownWithContext(ctx context.Context, title, text string, handlers ...SendHandler) error {
 	if !b.ContainsAnyKeyword(title) && !b.ContainsAnyKeyword(text) {
 		text += b.Keywords[0]
@@ -152,12 +96,12 @@ func (b *Bot) SendMarkdownWithContext(ctx context.Context, title, text string, h
 	return b.SendWithContext(ctx, Markdown{Title: title, Text: text}, handlers...)
 }
 
-// SendMarkdown 发送 markdown 类型消息
+// SendMarkdown 用来发送 markdown 类型消息。
 func (b *Bot) SendMarkdown(title, text string, handlers ...SendHandler) error {
 	return b.SendMarkdownWithContext(context.Background(), title, text, handlers...)
 }
 
-// SendActionCardWithContext 携带上下文发送整体跳转 actionCard 类型消息
+// SendActionCardWithContext 用来携带上下文发送整体跳转 actionCard 类型消息。
 func (b *Bot) SendActionCardWithContext(ctx context.Context, title, text, singleTitle, singleURL string, handlers ...SendHandler) error {
 	if !b.ContainsAnyKeyword(title) && !b.ContainsAnyKeyword(text) {
 		text += b.Keywords[0]
@@ -165,12 +109,12 @@ func (b *Bot) SendActionCardWithContext(ctx context.Context, title, text, single
 	return b.SendWithContext(ctx, ActionCard{Title: title, Text: text, SingleTitle: singleTitle, SingleURL: singleURL}, handlers...)
 }
 
-// SendActionCard 发送整体跳转 actionCard 类型消息
+// SendActionCard 用来发送整体跳转 actionCard 类型消息。
 func (b *Bot) SendActionCard(title, text, singleTitle, singleURL string, handlers ...SendHandler) error {
 	return b.SendActionCardWithContext(context.Background(), title, text, singleTitle, singleURL, handlers...)
 }
 
-// SendActionsCardWithContext 携带上下文发送独立跳转 actionCard 类型消息
+// SendActionsCardWithContext 用来携带上下文发送独立跳转 actionCard 类型消息。
 func (b *Bot) SendActionsCardWithContext(ctx context.Context, title, text string, btns []ActionCardBtn, handlers ...SendHandler) error {
 	if !b.ContainsAnyKeyword(title) && !b.ContainsAnyKeyword(text) {
 		text += b.Keywords[0]
@@ -178,12 +122,15 @@ func (b *Bot) SendActionsCardWithContext(ctx context.Context, title, text string
 	return b.SendWithContext(ctx, ActionsCard{Title: title, Text: text, Btns: btns}, handlers...)
 }
 
-// SendActionsCard 发送独立跳转 actionCard 类型消息
+// SendActionsCard 用来发送独立跳转 actionCard 类型消息。
 func (b *Bot) SendActionsCard(title, text string, btns []ActionCardBtn, handlers ...SendHandler) error {
 	return b.SendActionsCardWithContext(context.Background(), title, text, btns, handlers...)
 }
 
-// SendFeedCardWithContext 携带上下文发送 feedCard 类型消息
+// SendFeedCardWithContext 用来携带上下文发送 feedCard 类型消息。
+//
+// 如果开启了关键词检查，会遍历所有标题，都没命中时会修改调用方传入的 links 切片，
+// 把第一个关键词补到最后一条链接的标题上。
 func (b *Bot) SendFeedCardWithContext(ctx context.Context, links []FeedCardLink, handlers ...SendHandler) error {
 	if len(b.Keywords) != 0 {
 		var hasKeyword bool
@@ -200,7 +147,7 @@ func (b *Bot) SendFeedCardWithContext(ctx context.Context, links []FeedCardLink,
 	return b.SendWithContext(ctx, FeedCard{Links: links}, handlers...)
 }
 
-// SendFeedCard 发送 feedCard 类型消息
+// SendFeedCard 用来发送 feedCard 类型消息。
 func (b *Bot) SendFeedCard(links []FeedCardLink, handlers ...SendHandler) error {
 	return b.SendFeedCardWithContext(context.Background(), links, handlers...)
 }

@@ -16,14 +16,16 @@ import (
 	"github.com/Drelf2018/req/method"
 )
 
-// At 被@的群成员信息
+// At 是被@的群成员信息。
 type At struct {
 	IsAtAll   bool     `json:"isAtAll,omitempty"`   // 是否@所有人
 	AtMobiles []string `json:"atMobiles,omitempty"` // 被@的群成员手机号
 	AtUserIDs []string `json:"atUserIds,omitempty"` // 被@的群成员 userId
 }
 
-// Send 自定义机器人发送群消息
+// Send 是自定义机器人发送群消息的请求。
+//
+// 已经实现 req.API 和 method.APIBody，可以直接使用 req.Do 发送请求，但通常不需要手动构造。
 type Send struct {
 	// 要发送的消息，不可为空
 	Msg Msg
@@ -54,7 +56,7 @@ func (*Send) RawURL() string {
 
 var _ req.API = (*Send)(nil)
 
-// ErrEmptyMsg 发送请求时未提供消息
+// ErrEmptyMsg 是发送请求时未提供消息。
 var ErrEmptyMsg = errors.New("dingtalk: empty message")
 
 func (s *Send) Body(ctx context.Context, api method.API, reader method.CookieReader, body []method.Field) (io.Reader, http.Header, error) {
@@ -76,7 +78,7 @@ func (s *Send) Body(ctx context.Context, api method.API, reader method.CookieRea
 
 var _ method.APIBody = (*Send)(nil)
 
-// GenerateSign 生成加密时间戳和签名，加签的方式是将时间戳和密钥当做签名字符串，
+// GenerateSign 用来生成加密时间戳和签名，加签的方式是将时间戳和密钥当做签名字符串，
 // 开发者服务内当前系统时间戳，单位是毫秒，与请求调用时间误差不能超过 1 小时，
 // 使用 HmacSHA256 算法计算签名，然后进行 Base64 编码，得到最终的签名。
 func GenerateSign(secret string) (int64, string, error) {
@@ -89,62 +91,22 @@ func GenerateSign(secret string) (int64, string, error) {
 	return timestamp, base64.StdEncoding.EncodeToString(hmacSHA256.Sum(nil)), nil
 }
 
-// 发送消息接口的前处理器，可以用来更新消息、生成加密签名、设置消息幂等、设置@等
-type SendHandler func(*Send) error
-
-// UpdateMsg 更新消息
-func UpdateMsg[T Msg](fn func(T) T) SendHandler {
-	return func(s *Send) error {
-		t, ok := s.Msg.(T)
-		if !ok {
-			return fmt.Errorf("dingtalk: invalid msg type: %T", s.Msg)
-		}
-		s.Msg = fn(t)
-		return nil
-	}
+// SendResponse 是发送消息的响应体，errcode 为 0 表示成功，否则 errmsg 是失败原因。
+type SendResponse struct {
+	ErrMsg  string `json:"errmsg"`
+	ErrCode int    `json:"errcode"`
 }
 
-// Secret 会自动设置生成的加密签名，密钥参数为机器人安全设置页面，加签一栏下面显示的 SEC 开头的字符串
-func Secret(secret string) SendHandler {
-	return func(s *Send) (err error) {
-		s.Timestamp, s.Sign, err = GenerateSign(secret)
-		return
-	}
-}
-
-// UUID 设置消息幂等
-func UUID(uuid string) SendHandler {
-	return func(s *Send) error {
-		s.MsgUUID = uuid
-		return nil
-	}
-}
-
-// AtAll @所有人
-func AtAll(s *Send) error {
-	s.At.IsAtAll = true
-	return nil
-}
-
-var _ SendHandler = AtAll
-
-// AtMobile @指定群成员手机号
-func AtMobile(mobiles ...string) SendHandler {
-	return func(s *Send) error {
-		s.At.AtMobiles = mobiles
-		return nil
-	}
-}
-
-// AtUserID @指定群成员 userId
-func AtUserID(ids ...string) SendHandler {
-	return func(s *Send) error {
-		s.At.AtUserIDs = ids
-		return nil
-	}
-}
-
-// SendError 发送消息错误
+// SendError 是发送消息失败时，钉钉返回的业务错误。
+//
+//	var se *SendError
+//	if errors.As(err, &se) {
+//		_ = se.ErrCode
+//	}
+//
+// 将错误解包装可以获取错误码，不同错误码描述与解决方案详见：
+//
+// https://open.dingtalk.com/document/development/custom-robots-send-group-messages
 type SendError struct {
 	MsgType MsgType `json:"msgtype"`
 	ErrMsg  string  `json:"errmsg"`
@@ -155,13 +117,17 @@ func (e *SendError) Error() string {
 	return fmt.Sprintf("dingtalk: send %s: %s (%d)", e.MsgType, e.ErrMsg, e.ErrCode)
 }
 
-// SendResponse 发送消息响应体
-type SendResponse struct {
-	ErrMsg  string `json:"errmsg"`
-	ErrCode int    `json:"errcode"`
-}
-
-// PostSendWithContext 携带上下文发送消息
+// PostSendWithContext 用来携带上下文发送消息。
+//
+// token 是自定义机器人调用接口的凭证。
+//
+// msg 是待发送消息，不可为空，除非使用请求前处理器改写请求中的消息。
+//
+// handlers 是发送请求前处理器，会依次执行，任一返回错误会中止本次发送，并返回该错误。
+//
+// 请求成功但 errcode 非 0 时会返回 *SendError。
+//
+// 传输层出现错误会解包装 *url.Error 再返回，避免 access_token 随 URL 进入日志。
 func PostSendWithContext(ctx context.Context, token string, msg Msg, handlers ...SendHandler) (r SendResponse, err error) {
 	api := &Send{Msg: msg, AccessToken: token}
 	for _, handler := range handlers {
@@ -181,7 +147,7 @@ func PostSendWithContext(ctx context.Context, token string, msg Msg, handlers ..
 	return
 }
 
-// PostSend 发送消息
+// PostSend 用来发送消息。
 func PostSend(token string, msg Msg, handlers ...SendHandler) (SendResponse, error) {
 	return PostSendWithContext(context.Background(), token, msg, handlers...)
 }

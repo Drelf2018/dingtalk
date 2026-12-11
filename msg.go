@@ -17,12 +17,16 @@ const (
 	MsgFeedCard   MsgType = "feedCard"   // FeedCard 类型，不支持@人
 )
 
-// Msg 消息接口
+// Msg 是消息接口，用来构造一条待发送的消息。
+//
+// Type 方法返回该消息的类型，可以复用包内已内置的类型。
+// 发送请求时会使用 encoding/json 将该消息序列化，
+// 请保证序列化后结构与官方提供的各类型对应的结构一致。
 type Msg interface {
 	Type() MsgType
 }
 
-// Text 文本类型消息
+// Text 是文本类型消息。
 type Text struct {
 	Content string `json:"content" yaml:"content" toml:"content" long:"content"` // 文本消息的内容
 }
@@ -33,7 +37,7 @@ func (Text) Type() MsgType {
 
 var _ Msg = Text{}
 
-// Link 链接类型消息
+// Link 是链接类型消息。
 type Link struct {
 	// 链接消息标题
 	Title string `json:"title" yaml:"title" toml:"title" long:"title"`
@@ -54,7 +58,7 @@ func (Link) Type() MsgType {
 
 var _ Msg = Link{}
 
-// Markdown markdown 类型消息
+// Markdown 是 markdown 类型消息。
 type Markdown struct {
 	// 消息会话列表中展示的标题，非消息体的标题
 	Title string `json:"title" yaml:"title" toml:"title" long:"title"`
@@ -69,7 +73,7 @@ func (Markdown) Type() MsgType {
 
 var _ Msg = Markdown{}
 
-// ActionCard 整体跳转 actionCard 类型消息
+// ActionCard 是整体跳转 actionCard 类型消息。
 type ActionCard struct {
 	// 消息会话列表中展示的标题，非消息体的标题
 	Title string `json:"title" yaml:"title" toml:"title" long:"title"`
@@ -90,7 +94,7 @@ func (ActionCard) Type() MsgType {
 
 var _ Msg = ActionCard{}
 
-// ActionCardBtn actionCard 类型消息的按钮
+// ActionCardBtn 是 actionCard 类型消息的按钮。
 type ActionCardBtn struct {
 	// 按钮上显示的文本
 	Title string `json:"title" yaml:"title" toml:"title" long:"title"`
@@ -99,7 +103,7 @@ type ActionCardBtn struct {
 	ActionURL string `json:"actionURL" yaml:"actionURL" toml:"actionURL" long:"actionURL"`
 }
 
-// ActionsCard 独立跳转 actionCard 类型消息
+// ActionsCard 是独立跳转 actionCard 类型消息。
 type ActionsCard struct {
 	// 消息会话列表中展示的标题，非消息体的标题
 	Title string `json:"title" yaml:"title" toml:"title" long:"title"`
@@ -120,7 +124,7 @@ func (ActionsCard) Type() MsgType {
 
 var _ Msg = ActionsCard{}
 
-// FeedCardLink feedCard 类型消息的内容
+// FeedCardLink 是 feedCard 类型消息的内容。
 type FeedCardLink struct {
 	// 每条内容的标题
 	Title string `json:"title" yaml:"title" toml:"title" long:"title"`
@@ -132,7 +136,7 @@ type FeedCardLink struct {
 	PicURL string `json:"picURL" yaml:"picURL" toml:"picURL" long:"picURL"`
 }
 
-// FeedCard feedCard 类型消息
+// FeedCard 是 feedCard 类型消息。
 type FeedCard struct {
 	// feedCard 类型消息的内容列表
 	Links []FeedCardLink `json:"links" yaml:"links" toml:"links" long:"links"`
